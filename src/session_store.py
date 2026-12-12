@@ -60,12 +60,18 @@ class FirestoreSessionStore:
         )
         self._ttl = ttl
         self._now = now or _utc_now
+        self._loaded_session_id: str | None = None
+        self.conversation_started_at: datetime | None = None
+        self.verification_records: list[dict[str, Any]] = []
 
     def load_history(self, session_id: str) -> list[ModelMessage]:
         return self.load_session(session_id)[0]
 
     def load_session(self, session_id: str) -> tuple[list[ModelMessage], str | None]:
         """The stored history and the name of the agent that last answered."""
+        self._loaded_session_id = session_id
+        self.conversation_started_at = self._now()
+        self.verification_records = []
         document = self._document(session_id)
         snapshot = document.get()
         if not snapshot.exists:
@@ -77,6 +83,9 @@ class FirestoreSessionStore:
             document.delete()
             return [], None
 
+        if isinstance(data.get("created_at"), datetime):
+            self.conversation_started_at = data["created_at"]
+        self.verification_records = data.get("verification_records") or []
         history = data.get("history") or []
         return list(ModelMessagesTypeAdapter.validate_python(history)), data.get("agent_name")
 
@@ -97,8 +106,12 @@ class FirestoreSessionStore:
             "expires_at": self._now() + self._ttl,
         }
 
-        if not snapshot.exists:
-            data["created_at"] = self._server_timestamp
+        # Only carry records from the conversation loaded for this turn.
+        same_session = self._loaded_session_id == session_id
+        if not snapshot.exists or not (snapshot.to_dict() or {}).get("created_at"):
+            data["created_at"] = self.conversation_started_at if same_session else self._server_timestamp
+        if same_session and self.verification_records:
+            data["verification_records"] = self.verification_records
         if agent_name is not None:
             data["agent_name"] = agent_name
         if channel is not None:

@@ -2,10 +2,11 @@
 
 This standalone Google Apps Script moves completed handoffs into GiveLight's
 private Drive folder without giving B2 any access to GiveLight's Drive. The B2
-service uploads a JSON file and its matching document to a Cloud Storage
-staging bucket. A GiveLight-owned script checks that bucket every minute, saves
-complete pairs into a private destination folder, emails a notification, and
-deletes the pair from the bucket.
+service uploads the original document, a readable text report and a matching
+verification JSON to a Cloud Storage staging bucket. A GiveLight-owned script
+checks that bucket every minute, copies the files into a private destination
+folder, emails a notification and deletes the staged files. Python creates
+the report. The script copies the bytes without interpreting the text.
 
 The files in the destination folder are created by the script's account, so
 they are owned by GiveLight and use its Drive storage. This is why B2 does not
@@ -17,6 +18,21 @@ script. That account needs access only to the staging bucket and the
 destination folder. Notification emails are sent as the authorizing GiveLight
 account. Apps Script email, URL fetch and runtime quotas apply, and a handoff
 may take up to approximately one minute to process.
+
+## Update an existing project
+
+1. Sign in to [Apps Script](https://script.google.com/) as the GiveLight account
+   that owns the scheduled trigger. Open the existing handoff project.
+2. In **Editor**, replace the entire contents of `Code.gs` with [Code.gs](./Code.gs)
+   and save. Keep the existing manifest, services and Script Properties,
+   including pending `HANDOFF_STATE_...` entries.
+3. Under **Triggers**, check that `processHandoffs` runs every minute on **Head**.
+   An existing Head trigger picks up the saved code. Run `installTrigger` only
+   if the trigger needs to be recreated.
+4. Install this change before enabling the Python report uploader. Once that
+   uploader is live, check the next handoff using the steps below. Older JSON
+   without `report_file` still transfers as a two-file case. A leftover text
+   file whose JSON has already been removed needs a separate manual copy.
 
 ## Staging bucket
 
@@ -88,51 +104,55 @@ account's access in its Google Account security settings, stops it at once.
 
 ## Test the automation
 
-1. Put two test objects in the staging bucket with the same name stem, for
-   example `death-certificate-1234.json` and `death-certificate-1234.pdf`. The
-   JSON must be valid UTF-8 JSON with nonempty `schema_version` and
-   `submitted_at` string fields. Supported document extensions are `.jpg`,
-   `.jpeg`, `.png`, `.webp`, `.heic`, `.heif`, `.pdf`, and `.bin`, matched
-   case-insensitively.
+1. Use a new handoff from Python or stage three sample files with a unique
+   shared name stem. Upload `death-certificate-1234.pdf` and a nonempty
+   `death-certificate-1234.txt` first, then `death-certificate-1234.json`.
+   The JSON must have nonempty `schema_version` and `submitted_at` string
+   fields and `"report_file": "death-certificate-1234.txt"` for this example.
+   Supported document extensions are `.jpg`, `.jpeg`, `.png`, `.webp`, `.heic`,
+   `.heif`, `.pdf`, `.tiff` and `.bin`, matched case-insensitively.
 2. Select `processHandoffs` in the Apps Script editor and click **Run**, or wait
    for the scheduled trigger.
-3. Confirm that both files appear in the destination folder, the configured
-   recipients receive an email, and both objects are gone from the bucket.
+3. Confirm that all three files appear in the destination folder, the configured
+   recipients receive an email reporting three files and the staging objects
+   are gone. Running the function processes other pending handoffs too.
 
-Incomplete pairs remain in the bucket for a later run until the bucket's age
+Incomplete cases remain in the bucket for a later run until the bucket's age
 rule deletes them. A candidate must have a `death-certificate-` name stem,
 exactly one JSON object and one supported document, JSON no larger than 1 MiB,
-and a document no larger than 20 MiB. The script parses the JSON only to check
-the two required fields; it does not log or email its contents. These checks
+and a document no larger than 20 MiB. If the JSON declares a report, it must
+be the same stem followed by `.txt`, nonempty and no larger than 20 MiB.
+A missing report keeps the case pending. The script does not log or email
+the contents of any file. These checks
 reduce accidental or malformed input, but they do not cryptographically prove
 that B2 created the objects. This version does not use a signed manifest or
 HMAC, so bucket write access must remain restricted to the B2 service account.
 
 The script processes at most 10 handoffs per invocation. Failures are isolated
-per handoff so one bad pair does not prevent later pairs from running. Each
+per handoff so one bad case does not prevent later cases from running. Each
 staging object is pinned by name and generation, and Script Properties record
 the destination file IDs, notification status, and cleanup status after each
-completed step. A later run resumes pending work before discovering new pairs
+completed step. A later run resumes pending work before discovering new cases
 and avoids repeating steps already recorded as complete. When pending work
 exists, each run attempts at most five pending handoffs so at least half of the
 batch remains available for newly discovered work. Failed pending handoffs
 record only a retry timestamp and are rotated oldest-first on later runs,
 preventing one persistent failure from monopolizing the retry capacity.
-Complete pairs enter this isolated state before validation, so malformed pairs
+Cases enter this isolated state before validation, so malformed cases
 also rotate instead of repeatedly occupying new-work slots. A permanently
-invalid pair remains pending until an administrator fixes or removes its
+invalid case remains pending until an administrator fixes or removes its
 staging objects and removes its `HANDOFF_STATE_...` Script Property.
 
-The operation order is save both files to Drive, send the email, then delete
-both staging objects. The state is removed only after both objects are deleted.
+The script saves every required file to Drive, sends the email, then deletes
+the staging objects. It clears retry state only after cleanup completes.
 As with any external call followed by a state write, there is a small crash
 window after `MailApp` accepts an email but before `notificationSent` is saved;
 an interruption in that window can produce a duplicate notification. Similar
 interruptions immediately after a Drive create can produce a duplicate file, so
 the workflow does not claim perfect exactly-once processing.
 
-The notification contains only the processing timestamp, a statement that the
-verification JSON and source document were saved, and the destination folder
+The notification contains only the processing timestamp, the number and
+types of files saved, and the destination folder
 link. It does not include filenames, JSON contents, extracted fields, or the
 source document as an attachment.
 

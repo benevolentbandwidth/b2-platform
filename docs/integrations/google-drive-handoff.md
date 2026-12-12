@@ -1,15 +1,17 @@
 # GiveLight handoff
 
-Every case where the claimant sent a document is uploaded to GiveLight as two
-files: the original document and a JSON payload. There is no review queue on
+The Python handoff uploads the original document, a readable UTF-8 decision
+report (`.txt`) and the JSON payload for each case. There is no review queue on
 the B2 side — GiveLight's reviewers are the human review — so cases that were
 not automatically accepted are uploaded too, marked as needing review.
 
 B2 uploads each case to a Cloud Storage staging bucket. GiveLight's own Apps
 Script ([`integrations/givelight-drive-automation`](../../integrations/givelight-drive-automation/README.md))
-moves each complete case into GiveLight's private Drive folder, emails
-GiveLight, and deletes the case from the bucket. B2 never has access to
-GiveLight's Drive, and GiveLight's authorization never leaves its script.
+moves the document, JSON and Python-generated text report into GiveLight's
+private Drive folder, emails GiveLight and deletes the staged files.
+Update the existing Apps Script before enabling the Python report uploader.
+Older cases without `report_file` still transfer as document and JSON pairs.
+GiveLight controls Drive access through its automation account.
 
 B2 does not upload to Drive itself because Google gives service accounts no
 Drive storage: a service account cannot create files in a My Drive folder, only
@@ -25,11 +27,21 @@ in a Shared Drive. Files the script creates belong to GiveLight's account.
     `authenticity` lists which fraud checks ran, flagged or errored.
 - **`case_reference`** (e.g. `DC-7F3A-9C21-B4E8`) is also given to the claimant,
   so a case can be found by searching Drive for the number they quote.
-- **A JSON file means a complete case.** The document is uploaded first and the
-  JSON last, so a JSON only appears once its document is already in the bucket.
-  The JSON names its document in `image_file`; a document with no matching
-  JSON is an interrupted upload (logged as `handoff.incomplete`) and can be
-  ignored. The claimant is asked to resend when an upload fails.
+- **A JSON file marks a completed upload.** The program uploads the document,
+  then the report and finally the JSON. The JSON names the two files in
+  `image_file` and `report_file`. A failed report upload stops the handoff
+  before the JSON is sent. The claimant is asked to resend on failure.
+- **Every verification includes a supplementary text report.** The report
+  shares the JSON's filename stem and summarizes only the current case.
+  It shows the reference, date, score and whether human review is required.
+  Accepted cases get a brief confirmation. Cases needing review list the
+  recorded reasons and any specific differences between the claimant's
+  account and the certificate. The full JSON retains the detailed evidence
+  and `previous_verifications`. The active Firestore session keeps earlier
+  successful handoffs in `verification_records` until the session expires
+  after 72 hours of inactivity. The report omits the contact fields and
+  transcript, but free-text reasons and differences can mention personal
+  details. Keep the text file in the same private folder as the JSON.
 - **The document is exactly what the claimant sent**, byte for byte. (TIFFs are
   converted to PNG only for Gemini's analysis, never for this upload.)
 - `contact_phone` is the claimant's WhatsApp number, international format

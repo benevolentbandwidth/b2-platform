@@ -6,6 +6,7 @@ const DOCUMENT_EXTENSIONS = [
   "heic",
   "heif",
   "pdf",
+  "tiff",
   "bin",
 ];
 const HANDOFF_STEM_PREFIX = "death-certificate-";
@@ -16,7 +17,7 @@ const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024;
 const STORAGE_API = "https://storage.googleapis.com/storage/v1/b/";
 
 /**
- * Saves complete handoff pairs from the staging bucket into GiveLight's private
+ * Saves complete handoffs from the staging bucket into GiveLight's private
  * folder, sends a notification, and then deletes the staging objects.
  */
 function processHandoffs() {
@@ -108,7 +109,11 @@ function processStateSafely_(state, config) {
 
 function processState_(state, config) {
   const bucket = config.stagingBucket;
-  if (!state.validated) {
+  // Older pending transfers may have validated the JSON without checking
+  // report_file. Re-read it while the original staging objects still exist.
+  const needsReportCheck = state.sourceReportName === undefined &&
+    !state.sourceJsonDeleted && !state.sourceDocumentDeleted;
+  if (!state.validated || needsReportCheck) {
     const sourceJson = getObjectMetadata_(
       bucket,
       state.sourceJsonName,
@@ -146,8 +151,18 @@ function processState_(state, config) {
     saveState_(config.properties, state);
   }
 
+  if (state.sourceReportName && !state.destinationReportFileId) {
+    state.destinationReportFileId = saveObjectToFolder_(
+      bucket,
+      state.sourceReportName,
+      state.sourceReportGeneration,
+      config.destinationFolderId,
+    );
+    saveState_(config.properties, state);
+  }
+
   if (!state.notificationSent) {
-    sendNotification_(config);
+    sendNotification_(config, Boolean(state.destinationReportFileId));
     state.notificationSent = true;
     saveState_(config.properties, state);
   }
@@ -168,10 +183,16 @@ function processState_(state, config) {
     saveState_(config.properties, state);
   }
 
+  if (state.sourceReportName && !state.sourceReportDeleted) {
+    deleteObject_(bucket, state.sourceReportName, state.sourceReportGeneration);
+    state.sourceReportDeleted = true;
+    saveState_(config.properties, state);
+  }
+
   config.properties.deleteProperty(stateKey_(state.sourceJsonName));
 }
 
-function sendNotification_(config) {
+function sendNotification_(config, hasReport) {
   const timestamp = Utilities.formatDate(
     new Date(),
     Session.getScriptTimeZone(),
@@ -187,7 +208,9 @@ function sendNotification_(config) {
       "A GiveLight Drive handoff completed.",
       "",
       "Timestamp: " + timestamp,
-      "Files saved: 2 (verification JSON and source document)",
+      hasReport
+        ? "Files saved: 3 (verification JSON, source document and text report)"
+        : "Files saved: 2 (verification JSON and source document)",
       "Destination folder: " + destinationFolderUrl,
     ].join("\n"),
   });
@@ -202,12 +225,16 @@ function createState_(handoff) {
     sourceJsonGeneration: handoff.jsonObject.generation,
     sourceDocumentName: handoff.documentObject.name,
     sourceDocumentGeneration: handoff.documentObject.generation,
+    sourceReportName: null,
+    sourceReportGeneration: null,
     validated: false,
     destinationJsonFileId: null,
     destinationDocumentFileId: null,
+    destinationReportFileId: null,
     notificationSent: false,
     sourceJsonDeleted: false,
     sourceDocumentDeleted: false,
+    sourceReportDeleted: false,
     lastAttemptAt: null,
   };
 }
@@ -296,6 +323,23 @@ function validateState_(state, bucket, jsonObject, documentObject) {
   ) {
     throw new Error("Verification JSON is missing required fields.");
   }
+
+  // Legacy handoffs contain just the document and JSON. For new cases the
+  // backend names the report explicitly. Never pick up an unrelated text file.
+  if (payload.report_file === undefined) {
+    state.sourceReportName = null;
+    return;
+  }
+  const reportName = state.stem + ".txt";
+  if (payload.report_file !== reportName) {
+    throw new Error("Unexpected report filename.");
+  }
+  const report = getObjectMetadata_(bucket, reportName);
+  if (!report.generation || !Number(report.size) || Number(report.size) > MAX_DOCUMENT_BYTES) {
+    throw new Error("Missing or invalid handoff report.");
+  }
+  state.sourceReportName = reportName;
+  state.sourceReportGeneration = report.generation;
 }
 
 function splitFileName_(name) {
@@ -385,9 +429,8 @@ function objectUrl_(bucket, name) {
 function getObjectMetadata_(bucket, name, generation) {
   const url =
     objectUrl_(bucket, name) +
-    "?generation=" +
-    encodeURIComponent(generation) +
-    "&fields=name,size,generation";
+    "?fields=name,size,generation" +
+    (generation ? "&generation=" + encodeURIComponent(generation) : "");
   return JSON.parse(storageFetch_(url, "get").getContentText());
 }
 
@@ -401,6 +444,9 @@ function downloadObject_(bucket, name, generation) {
 
 function saveObjectToFolder_(bucket, name, generation, folderId) {
   const blob = downloadObject_(bucket, name, generation);
+  if (name.endsWith(".txt")) {
+    blob.setContentType("text/plain");
+  }
   const file = Drive.Files.create(
     { name: name, parents: [folderId], mimeType: blob.getContentType() },
     blob,
