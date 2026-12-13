@@ -407,3 +407,26 @@ def test_pieces_share_the_media_collection_group_for_ttl() -> None:
     for path in _pieces(db):
         collection_id = path.split("/")[-2]
         assert collection_id == "session_media"
+
+
+def test_verification_records_follow_the_active_conversation():
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    db = _MemoryFirestore()
+    first = _store(db, start)
+    first.load_session("first")
+    first.verification_records.append({"case_reference": "example-case"})
+    first.save_history("first", [])
+    assert db.docs["sessions/first"]["created_at"] == start
+
+    first.save_history("second", [])
+    assert "verification_records" not in db.docs["sessions/second"]
+
+    later = _store(db, start + timedelta(hours=1))
+    later.load_session("first")
+    assert later.conversation_started_at == start
+    assert later.verification_records == [{"case_reference": "example-case"}]
+
+    expired = _store(db, start + timedelta(hours=72))
+    expired.load_session("first")
+    assert expired.conversation_started_at == start + timedelta(hours=72)
+    assert expired.verification_records == []

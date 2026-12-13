@@ -15,6 +15,7 @@ import httpx
 
 from tools.death_certificate_pipeline.debug import authenticity_summary
 from tools.death_certificate_pipeline.models import ReliabilityResult
+from tools.death_certificate_pipeline.report import render_report
 from tools.fake_image_detector.models import ToolResult
 from tools.fake_image_detector.file_formats import UNKNOWN_MIME_TYPE, by_mime, sniff
 from tools.fake_image_detector.google_clients import access_token
@@ -165,17 +166,10 @@ async def _upload_file(
 async def deliver_to_gl(
     payload: dict[str, Any], image_bytes: bytes, image_mime_type: str
 ) -> bool:
-    """Upload a case to the GiveLight handoff bucket: the document, then its JSON.
+    """Upload the source document, readable report and finally the JSON.
 
-    GiveLight's own Apps Script moves each complete case from the bucket into
-    its private Drive folder (integrations/givelight-drive-automation), so B2
-    never has access to GiveLight's Drive.
-
-    The JSON goes last and names its document in `image_file`, so a JSON file
-    in the bucket always means a complete case. If the JSON upload fails after
-    the document succeeded, the stray document has no JSON and is ignored; the
-    bucket deletes it after a few days. (B2 can only create objects, not
-    delete them.)
+    JSON marks a complete case. The bucket's age rule removes any objects
+    left behind by a partial handoff. B2 has create-only access.
 
     Returns False on every failure and logs a distinct reason for each.
     """
@@ -194,14 +188,18 @@ async def deliver_to_gl(
     # Trust the bytes over the declared type; fall back to the declaration.
     fmt = sniff(image_bytes) or by_mime(image_mime_type)
     image_name = f"{stem}{fmt.extension if fmt else '.bin'}"
+    report_name = f"{stem}.txt"
     json_name = f"{stem}.json"
     upload_mime_type = fmt.mime_type if fmt else UNKNOWN_MIME_TYPE
-    document = {**payload, "image_file": image_name}
+    document = {**payload, "image_file": image_name, "report_file": report_name}
+    report = render_report(document).encode("utf-8")
 
     current = image_name
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
             await _upload_file(client, token, bucket, image_name, image_bytes, upload_mime_type)
+            current = report_name
+            await _upload_file(client, token, bucket, report_name, report, "text/plain; charset=utf-8")
             current = json_name
             await _upload_file(
                 client,

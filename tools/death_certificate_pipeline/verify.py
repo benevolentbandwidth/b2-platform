@@ -224,7 +224,20 @@ async def verify_death_certificate(ctx: Any) -> dict[str, Any]:
         authenticity=execution.authenticity,
         claimant_messages=list(getattr(deps, "claimant_messages", None) or []),
     )
+    handoff_payload["conversation_started_at"] = getattr(deps, "conversation_started_at", None)
+    # B2 cannot read previous uploads. Keep the report fields with the active
+    # session, outside model history, and include them in the next JSON.
+    records = getattr(store, "verification_records", None)
+    if records:
+        handoff_payload["previous_verifications"] = list(records)
     handed_off = await deliver_to_gl(handoff_payload, image_bytes, mime_type)
+    if handed_off and records is not None:
+        # Never nest earlier snapshots or repeat contact details and transcripts.
+        records.append({key: handoff_payload[key] for key in (
+            "case_reference", "submitted_at", "decision", "score", "band",
+            "review_reasons", "justification", "story_check", "case_note",
+            "authenticity", "extracted_fields", "sub_scores", "flags", "config_versions",
+        )})
     # Only a delivered case has a reference that points at anything.
     reference = case_reference if handed_off else None
 

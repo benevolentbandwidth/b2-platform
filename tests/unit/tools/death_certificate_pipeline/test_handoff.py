@@ -14,7 +14,7 @@ async def test_missing_bucket_configuration_returns_false(monkeypatch):
     assert await handoff.deliver_to_gl({}, b"image", "image/jpeg") is False
 
 
-async def test_uploads_json_and_original_image(monkeypatch):
+async def test_uploads_image_report_and_json(monkeypatch):
     monkeypatch.setenv("GIVELIGHT_HANDOFF_BUCKET", "give-light-bucket")
 
     monkeypatch.setattr(handoff, "_get_access_token", lambda: "storage-token")
@@ -54,7 +54,7 @@ async def test_uploads_json_and_original_image(monkeypatch):
     }
 
     assert await handoff.deliver_to_gl(payload, b"jpeg-bytes", "image/jpeg") is True
-    assert len(requests) == 2
+    assert len(requests) == 3
 
     for url, kwargs in requests:
         assert url == "https://storage.googleapis.com/upload/storage/v1/b/give-light-bucket/o"
@@ -64,7 +64,7 @@ async def test_uploads_json_and_original_image(monkeypatch):
         assert kwargs["params"]["ifGenerationMatch"] == "0"
 
     # Document first, JSON last: a JSON in the bucket means a complete case.
-    image_name, json_name = (kwargs["params"]["name"] for _, kwargs in requests)
+    image_name, report_name, json_name = (kwargs["params"]["name"] for _, kwargs in requests)
     assert json_name == "death-certificate-12345678-1234-5678-1234-567812345678.json"
     assert image_name == "death-certificate-12345678-1234-5678-1234-567812345678.jpg"
     assert "aaaaaaaaaaaaaaaa" not in json_name
@@ -73,9 +73,14 @@ async def test_uploads_json_and_original_image(monkeypatch):
     assert "2026-08-07" not in image_name
     assert json_name.removesuffix(".json") == image_name.removesuffix(".jpg")
     assert requests[0][1]["headers"]["Content-Type"] == "image/jpeg"
-    assert requests[1][1]["headers"]["Content-Type"] == "application/json"
+    assert report_name == json_name.removesuffix(".json") + ".txt"
+    assert requests[1][1]["headers"]["Content-Type"] == "text/plain; charset=utf-8"
+    assert b"Score: 92" in requests[1][1]["content"]
+    assert requests[2][1]["headers"]["Content-Type"] == "application/json"
     assert requests[0][1]["content"] == b"jpeg-bytes"
-    assert json.loads(requests[1][1]["content"]) == {**payload, "image_file": image_name}
+    assert json.loads(requests[2][1]["content"]) == {
+        **payload, "image_file": image_name, "report_file": report_name,
+    }
 
 
 async def test_file_extension_comes_from_the_bytes(monkeypatch):
@@ -171,11 +176,11 @@ async def test_a_retry_that_finds_its_object_already_uploaded_succeeds(no_wait):
     assert len(client.calls) == 2
 
 
-async def test_json_failure_after_document_leaves_no_complete_case(monkeypatch, no_wait, caplog):
-    """Document lands, JSON fails: report failure, and flag the stray document."""
+@pytest.mark.parametrize("failed_file", ["txt", "json"])
+async def test_incomplete_case_stops_on_upload_failure(monkeypatch, no_wait, caplog, failed_file):
     monkeypatch.setenv("GIVELIGHT_HANDOFF_BUCKET", "give-light-bucket")
     monkeypatch.setattr(handoff, "_get_access_token", lambda: "storage-token")
-    scripted = _ScriptedClient([200, 400])
+    scripted = _ScriptedClient([200, 400] if failed_file == "txt" else [200, 200, 400])
 
     class Client:
         def __init__(self, timeout):
@@ -191,8 +196,28 @@ async def test_json_failure_after_document_leaves_no_complete_case(monkeypatch, 
     caplog.set_level("WARNING", logger=handoff.__name__)
 
     assert await handoff.deliver_to_gl({"score": 1}, b"\xff\xd8 jpeg", "image/jpeg") is False
+    assert scripted.calls[-1]["params"]["name"].endswith("." + failed_file)
     assert "handoff.incomplete" in caplog.text
     assert ".jpg" in caplog.text  # names the stray document so it can be found
+
+
+def test_review_report_only_shows_current_reasons_and_differences():
+    report = handoff.render_report({
+        "decision": "needs_review",
+        "score": 42,
+        "review_reasons": ["comparison incomplete", "comparison incomplete"],
+        "story_check": {"mismatches": ["Dates differ"]},
+        "contact_phone": "example-phone",
+        "contact_identifier": "example-contact",
+        "extracted_fields": {"name": "example-name"},
+        "previous_verifications": [{"review_reasons": ["earlier finding"]}],
+    })
+    assert "HUMAN REVIEW REQUIRED" in report
+    assert report.count("Comparison incomplete") == 1
+    assert "Dates differ" in report
+    assert "Score: 42/100" in report
+    assert "example-" not in report
+    assert "earlier finding" not in report
 
 
 def test_case_reference_is_short_and_readable():

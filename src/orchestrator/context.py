@@ -27,3 +27,4 @@ class SessionContext:
     # one entry per message, so they reach GiveLight exactly as written rather
     # than only as an AI summary.
     claimant_messages: list[str] = field(default_factory=list)
+    conversation_started_at: str | None = None

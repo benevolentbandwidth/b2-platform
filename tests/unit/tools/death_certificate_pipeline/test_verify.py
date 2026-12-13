@@ -12,6 +12,7 @@ from tools.fake_image_detector.models import Escalation, ToolResult, Verdict
 class FakeStore:
     def __init__(self, media):
         self._media = media
+        self.verification_records = []
 
     def load_latest_media(self, session_id):
         return self._media
@@ -21,6 +22,7 @@ def _ctx(store, history_text="my mother Jane Doe passed away", session_id="wa-12
     return SimpleNamespace(
         deps=SimpleNamespace(
             session_id=session_id,
+            conversation_started_at="2026-01-01T00:00:00+00:00",
             store=store,
             history_text=history_text,
             debug_events=debug_events,
@@ -78,8 +80,40 @@ async def test_verify_accepts_and_hands_off(monkeypatch):
     # handoff payload carries a non-reversible contact id and the score
     assert seen["payload"]["score"] == 80
     assert seen["payload"]["contact_identifier"] and len(seen["payload"]["contact_identifier"]) == 64
+    assert seen["payload"]["conversation_started_at"] == "2026-01-01T00:00:00+00:00"
     assert seen["handoff_image"] == b"\xff\xd8jpeg"
     assert seen["handoff_mime"] == "image/jpeg"
+
+
+async def test_handoff_history_contains_only_prior_successes(monkeypatch):
+    from tools.death_certificate_pipeline.report import render_report
+
+    ctx = _ctx(FakeStore((b"synthetic", "image/jpeg")))
+    ctx.deps.claimant_messages = ["example transcript"]
+    sent = []
+
+    async def pipeline(submission):
+        return _execution(Band.HIGH)
+
+    async def deliver(payload, image_bytes, mime_type):
+        sent.append(payload)
+        return len(sent) != 2
+
+    monkeypatch.setattr(verify_module, "run_pipeline_with_diagnostics", pipeline)
+    monkeypatch.setattr(verify_module, "deliver_to_gl", deliver)
+    for _ in range(4):
+        await verify_death_certificate(ctx)
+
+    assert "previous_verifications" not in sent[0]
+    prior = sent[-1]["previous_verifications"]
+    assert [p["case_reference"] for p in prior] == [sent[i]["case_reference"] for i in (0, 2)]
+    for entry in prior:
+        assert not {"contact_phone", "contact_identifier", "claimant_messages", "previous_verifications"} & entry.keys()
+    text = render_report(sent[-1])
+    assert "VERIFICATION ACCEPTED" in text
+    assert sent[-1]["case_reference"] in text
+    assert all(entry["case_reference"] not in text for entry in prior)
+    assert "example transcript" not in text
 
 
 async def test_verify_sends_escalated_cases_to_givelight_for_review(monkeypatch):

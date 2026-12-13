@@ -126,7 +126,9 @@ def chat(
 
     router = _get_router()
     agent, _metadata = router.route_with_metadata(route_query, current_agent=current_agent)
+    started_at = getattr(store, "conversation_started_at", None)
     deps = SessionContext(
+        conversation_started_at=started_at.isoformat() if started_at is not None else None,
         session_id=session_id,
         store=store,
         history_text=history_text,
