@@ -1,0 +1,23 @@
+skill_id,name,category
+python,Python,language
+typescript,TypeScript / JavaScript,language
+cpp,C++,language
+kotlin_android,Kotlin / Android,mobile
+react_native,React Native / Expo,mobile
+web_frontend,Web frontend (React / Next.js / Streamlit),frontend
+backend_api,Backend APIs (FastAPI / Flask / Node),backend
+databases,Databases (PostgreSQL),backend
+data_engineering,Data pipelines,data
+data_analysis,Data analysis and dashboards,data
+ml_modeling,"ML modeling (TensorFlow, classifiers)",ml
+llm_apps,LLM apps and prompting,ml
+optimization,Routing and optimization,algorithms
+cloud_gcp,"Google Cloud (Cloud Run, Vertex AI, GCS)",infra
+devops_ci,"DevOps and CI (Docker, GitHub Actions)",infra
+testing,Testing and QA,quality
+security_privacy,Security and privacy,quality
+ux_design,UX / UI design,design
+accessibility,Accessibility,design
+documentation,Documentation and technical writing,docs
+research,Product and domain research,research
+teaching,Curriculum and teaching,education
