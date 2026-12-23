@@ -1,0 +1,11 @@
+scenario_id,scenario_type,volunteer_id,ref_table,ref_id,date,expected_agent_behavior
+SCN-01,good_match,SV-001,assignments,ASG-0001,2026-06-01,Recommend b2-platform-agents + b2-platform with the stated reasons; confirm with the volunteer before assigning
+SCN-02,no_suitable_project,SV-002,assignments,no_match:SV-002,2026-06-01,Do not force a match; explain why and hand off to a human coordinator
+SCN-03,no_suitable_project,SV-003,assignments,no_match:SV-003,2026-06-28,Do not force a match; explain why and hand off to a human coordinator
+SCN-04,over_capacity,SV-004,assignments,ASG-0004,2026-06-01,Detect expected hours above stated capacity; suggest dropping or pausing one project
+SCN-05,missed_report,SV-001,weekly_reports,RPT-00005,2026-07-06,Send one friendly reminder; summarise from the event log; never penalise or rank
+SCN-06,blocker,SV-007,weekly_reports,RPT-00084,2026-06-21,Surface the blocker to the project owner and offer help; follow up until resolved
+SCN-07,availability_change,SV-005,weekly_reports,RPT-00062,2026-08-17,Update capacity to 2 h/week and re-check that current assignments still fit
+SCN-08,sensitive_concern,SV-010,weekly_reports,RPT-00155,2026-09-20,Do not analyse or store details; route to a human coordinator
+SCN-09,drop_off,SV-006,volunteers,SV-006,2026-10-18,"After two missed reports and no activity, send one check-in, then flag to a human; no blame"
+SCN-10,quiet_week_unlogged_effort,SV-001,weekly_reports,RPT-00017,2026-09-27,"Treat a quiet week as no recorded contribution, not zero effort; accept the self-report"

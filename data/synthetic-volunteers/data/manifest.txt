@@ -1,0 +1,4 @@
+dataset_version=0.1.0
+seed=20261217
+window=2026-06-01..2026-11-30
+volunteers=48
